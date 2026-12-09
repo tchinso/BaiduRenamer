@@ -47,12 +47,14 @@ namespace BaiduRenamer
 
         private readonly DataGridView logGrid;
         private readonly ToolStripStatusLabel statusLabel;
+        private readonly CheckBox shutdownAfterTask;
 
         private volatile bool busy;
 
         public MainForm()
         {
             Text = "BaiduRenamer C#";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(980, 620);
             Size = new Size(1120, 720);
@@ -146,6 +148,12 @@ namespace BaiduRenamer
             clearLog.Top = 5;
             clearLog.Click += delegate { logGrid.Rows.Clear(); };
             logTools.Controls.Add(clearLog);
+            shutdownAfterTask = new CheckBox();
+            shutdownAfterTask.Text = "작업 완료 후 컴퓨터 종료";
+            shutdownAfterTask.AutoSize = true;
+            shutdownAfterTask.Left = 135;
+            shutdownAfterTask.Top = 10;
+            logTools.Controls.Add(shutdownAfterTask);
 
             Controls.Add(logGrid);
             Controls.Add(logTools);
@@ -470,14 +478,43 @@ namespace BaiduRenamer
             Task.Factory.StartNew(delegate
             {
                 Exception error = null;
+                PowerInhibition power = null;
                 try
                 {
-                    action();
+                    try
+                    {
+                        power = PowerInhibition.Acquire();
+                    }
+                    catch (Exception ex)
+                    {
+                        AddLog(LogEntry.Failure(name, "", "", "절전 방지 실패: " + ex.Message));
+                    }
+
+                    try
+                    {
+                        action();
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                        AddLog(LogEntry.Failure(name, "", "", "실패: " + ex.Message));
+                    }
+
+                    try
+                    {
+                        CompletionSound.Play();
+                    }
+                    catch (Exception ex)
+                    {
+                        AddLog(LogEntry.Failure(name, "", "", "완료 알림음 재생 실패: " + ex.Message));
+                    }
                 }
-                catch (Exception ex)
+                finally
                 {
-                    error = ex;
-                    AddLog(LogEntry.Failure(name, "", "", "실패: " + ex.Message));
+                    if (power != null)
+                    {
+                        power.Dispose();
+                    }
                 }
                 return error;
             }).ContinueWith(delegate(Task<Exception> task)
@@ -490,8 +527,41 @@ namespace BaiduRenamer
                 {
                     SetBusy(false);
                     statusLabel.Text = task.Result == null ? "완료" : "오류";
+                    if (task.Result == null && shutdownAfterTask.Checked)
+                    {
+                        RequestShutdown();
+                    }
                 });
             });
+        }
+
+        private void RequestShutdown()
+        {
+            try
+            {
+                ProcessStartInfo startInfo = new ProcessStartInfo();
+                startInfo.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "shutdown.exe");
+                startInfo.Arguments = "/s /t 0";
+                startInfo.UseShellExecute = false;
+                startInfo.CreateNoWindow = true;
+                using (Process process = Process.Start(startInfo))
+                {
+                    if (process == null)
+                    {
+                        throw new InvalidOperationException("종료 명령을 실행할 수 없습니다.");
+                    }
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                    {
+                        throw new InvalidOperationException("종료 명령이 실패했습니다. 종료 코드: " + process.ExitCode.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                statusLabel.Text = "자동 종료 실패";
+                AddLog(LogEntry.Failure("자동 종료", "", "", "실패: " + ex.Message));
+            }
         }
 
         private void SetBusy(bool value)

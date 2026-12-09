@@ -3,7 +3,11 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outDir = Join-Path $root "dist"
 $outExe = Join-Path $outDir "BaiduRenamer.exe"
-$source = Join-Path $root "BaiduRenamer.cs"
+$sources = @(
+    (Join-Path $root "BaiduRenamer.cs"),
+    (Join-Path $root "CompletionSound.cs"),
+    (Join-Path $root "PowerInhibition.cs")
+)
 
 if (!(Test-Path $outDir)) {
     New-Item -ItemType Directory -Path $outDir | Out-Null
@@ -32,12 +36,13 @@ if (-not $csc) {
     /platform:x64 `
     /optimize+ `
     /codepage:65001 `
+    /win32icon:"$root\BaiduRenamer.ico" `
     /out:$outExe `
     /reference:System.dll `
     /reference:System.Core.dll `
     /reference:System.Drawing.dll `
     /reference:System.Windows.Forms.dll `
-    $source
+    $sources
 
 if ($LASTEXITCODE -ne 0) {
     throw "C# compile failed with exit code $LASTEXITCODE."
